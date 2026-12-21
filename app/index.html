@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Practice Library App</title></head>
+<body>
+<nav id="nav"></nav>
+<main id="main"></main>
+<script>
+const main = document.getElementById('main');
+const nav = document.getElementById('nav');
+
+const currentUser = () => JSON.parse(localStorage.getItem('user') || 'null');
+const isLibrarian = () => currentUser()?.role === 'Librarian';
+
+async function api(path, options = {}) {
+  const res = await fetch('/api' + path, {
+    method: options.method || 'GET',
+    headers: { 'X-User': currentUser()?.email || '' },
+    body: options.body && JSON.stringify(options.body),
+  });
+  if (!res.ok) throw new Error('HTTP error! status: ' + res.status);
+  return res.json();
+}
+const post = (path, body = {}) => api(path, { method: 'POST', body });
+
+function go(path) {
+  history.pushState(null, '', path);
+  render();
+}
+
+function onSubmit(handler) {
+  main.querySelector('form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    handler([...main.querySelectorAll('input, textarea, select')].map((field) => field.value));
+  });
+}
+
+const card = (book) => `
+  <a href="/book/${book.id}">
+    <h5>${book.title}</h5><p>By: ${book.author}</p><span>${book.category}</span>
+  </a>`;
+
+function showNav() {
+  const user = currentUser();
+  nav.innerHTML = `
+    <a href="/">Library Application |</a> <a href="/featured">Featured</a> <a href="/rentals">My Rentals</a>
+    ${isLibrarian() ? '<a href="/all-rentals">All Rentals</a>' : ''}
+    ${user ? `<span>Hello, ${user.email}</span> <button id="logout">Logout</button>` : ''}`;
+  document.getElementById('logout')?.addEventListener('click', () => {
+    localStorage.removeItem('user');
+    go('/');
+  });
+}
+
+function showLogin() {
+  main.innerHTML = `
+    <h2>Login</h2><div id="error"></div>
+    <form>
+      <input type="email" placeholder="Email"><input type="password" placeholder="Password">
+      <button type="submit">Login</button>
+    </form>
+    <a href="/register">Register</a>`;
+  onSubmit(async ([email, password]) => {
+    try {
+      localStorage.setItem('user', JSON.stringify(await post('/login', { email, password })));
+      go('/');
+    } catch {
+      document.getElementById('error').textContent = 'Login failed. Please check your credentials.';
+    }
+  });
+}
+
+function showRegister() {
+  main.innerHTML = `
+    <h2>Register</h2>
+    <form>
+      <input type="email" placeholder="Email"><input type="password" placeholder="Password">
+      <input type="text" placeholder="Alias">
+      <select><option value="General">General User</option><option>Librarian</option></select>
+      <button type="submit">Register</button>
+    </form>`;
+  onSubmit(async ([email, password, , role]) => {
+    await post('/register', { email, password, role });
+    go('/');
+  });
+}
+
+function showBooks() {
+  main.innerHTML = `
+    <h2>Available Books</h2>
+    <input type="search" placeholder="Search"><button type="button" id="search">Search</button>
+    ${isLibrarian() ? '<a href="/create">Create</a>' : ''}
+    <div id="list"></div>`;
+  const load = async () => {
+    const list = document.getElementById('list');
+    list.innerHTML = 'Loading';
+    const text = main.querySelector('input').value;
+    list.innerHTML = (await api('/books?search=' + encodeURIComponent(text))).map(card).join('');
+  };
+  document.getElementById('search').addEventListener('click', load);
+  return load();
+}
+
+async function showList(heading, path) {
+  main.innerHTML = `<h2>${heading}</h2><div id="list"></div>`;
+  const list = document.getElementById('list');
+  try {
+    list.innerHTML = (await api(path)).map(card).join('');
+  } catch (error) {
+    list.textContent = error.message;
+  }
+}
+
+function showCreate() {
+  // The labels are not linked to their fields, as in the real app (finding F-05).
+  const field = (label, type = 'text') => `<div><label>${label}:</label><input type="${type}"></div>`;
+  main.innerHTML = `
+    <h1>Create Book</h1>
+    <form>
+      ${field('Title')}${field('Author')}
+      <div><label>Description:</label><textarea></textarea></div>
+      ${field('Publisher')}${field('Publication Date', 'date')}${field('Category')}${field('ISBN')}
+      ${field('Page Count', 'number')}${field('Cover Image Path')}
+      <button type="submit">Create Book</button>
+    </form>`;
+  onSubmit(async ([title, author, description, publisher, publicationDate, category, isbn, pageCount]) => {
+    await post('/books', { title, author, description, publisher, publicationDate, category, isbn, pageCount });
+    go('/');
+  });
+}
+
+async function showBook(id) {
+  let book = {};
+  let details;
+  try {
+    book = await api('/books/' + id);
+    const date = new Date(book.publicationDate + 'T00:00').toLocaleDateString('en-US');
+    const rows = { Author: book.author, Description: book.description, Publisher: book.publisher,
+      'Publication Date': date, ISBN: book.isbn, 'Page Count': book.pageCount };
+    details = `<h2>${book.title}</h2>` +
+      Object.entries(rows).map(([name, value]) => `<p><strong>${name}:</strong> ${value}</p>`).join('');
+  } catch (error) {
+    details = `<div>${error.message}</div>`;
+  }
+
+  let rental = `<a href="/book/${id}/checkout">Check out</a>`;
+  if (book.rentedBy) {
+    rental = book.rentedBy === currentUser()?.email
+      ? `<a href="/book/${id}/checkin">Check in</a>`
+      : '<button disabled>Checked out</button>';
+  }
+  main.innerHTML = `${details}${rental}
+    ${isLibrarian() ? `<a href="/book/${id}/delete">Delete</a> <a href="/book/${id}/edit">Edit</a>` : ''}
+    <h2>Reviews</h2><a href="/books/${id}/review">Add Review</a>`;
+}
+
+async function showConfirm(id, action) {
+  const [heading, button] = {
+    checkout: ['Checkout', 'Confirm Checkout'],
+    checkin: ['Check-in', 'Confirm Check-in'],
+    delete: ['Delete Book', 'Delete'],
+  }[action];
+  const book = await api('/books/' + id);
+  main.innerHTML = `<h2>${heading}</h2><p>${book.title}</p><button id="confirm">${button}</button>`;
+  document.getElementById('confirm').addEventListener('click', async () => {
+    await post(`/books/${id}/${action}`);
+    go(action === 'delete' ? '/' : '/book/' + id);
+  });
+}
+
+const showUnauthorized = () => (main.innerHTML = '<h4>Unauthorized Access</h4>');
+
+function render() {
+  showNav();
+  const path = location.pathname;
+  const [, id, action] = path.match(/^\/book\/(\d+)(?:\/(\w+))?$/) || [];
+
+  if (path === '/') return currentUser() ? showBooks() : showLogin();
+  if (path === '/register') return showRegister();
+  if (path === '/featured') return showList('Featured Books', '/books');
+  if (path === '/rentals') return showList('My Rented Books', '/rentals');
+  if (path === '/create') return isLibrarian() ? showCreate() : showUnauthorized();
+  if (path === '/all-rentals') return isLibrarian() ? showList('Active Rental Books', '/rentals') : showUnauthorized();
+  if (id && action) return showConfirm(id, action);
+  if (id) return showBook(id);
+  main.innerHTML = '';
+}
+
+document.addEventListener('click', (event) => {
+  const link = event.target.closest('a');
+  if (!link) return;
+  event.preventDefault();
+  go(link.getAttribute('href'));
+});
+window.addEventListener('popstate', render);
+render();
+</script>
+</body>
+</html>

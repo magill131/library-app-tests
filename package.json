@@ -1,0 +1,19 @@
+{
+  "name": "library-app-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright regression tests for the Library App",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:local": "playwright test --config playwright.local.config.ts",
+    "typecheck": "tsc --noEmit",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^22.0.0",
+    "dotenv": "^16.4.5",
+    "typescript": "^5.6.0"
+  }
+}
